@@ -9,7 +9,9 @@ const DefaultSettings = {
 	"distance": 170,
 	"direction": 1,
 	"cooldown": 3000,
-	"skill": 60401301 // 60401301 - normal greeting, 61905100 - angler's greeting
+	"skill": 60401301, // 60401301 - normal greeting, 61905100 - angler's greeting
+	"walls": true, // stop before walls and buildings (needs the server's map files)
+	"serverPath": "" // the server folder with Topology\ and Executable\Bin\Datasheet\AreaList.xml (or use server-path.txt)
 };
 
 module.exports = function MigrateSettings(from_ver, to_ver, settings) {

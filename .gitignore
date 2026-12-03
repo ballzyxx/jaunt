@@ -2,3 +2,4 @@ config.json
 module.config.json
 scripts/*
 !scripts/generate-manifest.js
+server-path.txt

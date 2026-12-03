@@ -1,7 +1,7 @@
 {
     "disableAutoUpdate": false,
     "name": "jaunt",
-    "version": "2.9",
+    "version": "2.10",
     "author": "ballzyxx",
     "description": "Greeting blink (jaunt).",
     "servers": [
@@ -10,7 +10,7 @@
     "options": {
         "niceName": "Jaunt",
         "reloadable": true,
-        "settingsVersion": 1,
+        "settingsVersion": 2,
         "settingsFile": "config.json",
         "settingsMigrator": "settings_migrator.js"
     }

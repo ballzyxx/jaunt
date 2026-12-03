@@ -1,5 +1,12 @@
 /* eslint-disable no-param-reassign, no-nested-ternary */
 
+const fs = require("fs");
+const path = require("path");
+const Topology = require("./topology");
+
+// Jaunts shorter than this (about 2 m) because something is in the way are not done at all.
+const MIN_JAUNT = 50;
+
 String.prototype.clr = function(p1) {
 	return `<font color='#${p1}'>${this}</font>`;
 };
@@ -23,6 +30,56 @@ module.exports = function ff(mod) {
 		}, ms);
 		timers.add(t);
 		return t;
+	}
+
+	// Wall check: the server's ground map (see topology.js). The server folder comes from the "serverPath"
+	// setting, or else from a server-path.txt file next to this one (Toolbox never overwrites that file).
+	let topo = null;
+	let topoPath = null;
+	function serverPath() {
+		if (mod.settings.serverPath) return mod.settings.serverPath;
+		try {
+			return fs.readFileSync(path.join(__dirname, "server-path.txt"), "utf8").trim();
+		} catch (e) {
+			return "";
+		}
+	}
+	function topology() {
+		const p = serverPath();
+		if (!p) return null;
+		if (p !== topoPath) {
+			topoPath = p;
+			try {
+				topo = new Topology(p);
+			} catch (e) {
+				topo = null;
+			}
+			if (!topo || !topo.ready) {
+				mod.command.message(`Wall check: no server map files found in ${p}.`.clr("FF0202"));
+			}
+		}
+		return topo && topo.ready ? topo : null;
+	}
+
+	// Shortens the jaunt from loc to _m.z so you stop before walls and buildings, and puts you on the floor there.
+	// Returns false when there's no room to jaunt at all.
+	function checkWalls(loc) {
+		if (!mod.settings.walls) return true;
+		const t = topology();
+		if (!t) return true;
+
+		const dx = _m.z.x - loc.x;
+		const dy = _m.z.y - loc.y;
+		const angle = Math.atan2(dy, dx);
+		const r = t.clearPath(mod.game.me.zone || _m.zone, loc, angle, Math.hypot(dx, dy));
+		if (!r) return true; // no map here: jaunt as before
+
+		if (mod.settings.debug) {
+			mod.command.message(`Wall check: ${Math.round(r.distance)} of ${Math.round(Math.hypot(dx, dy))}${r.blocked ? " (blocked)" : ""}, floor ${r.z}`);
+		}
+		if (r.distance < MIN_JAUNT) return false;
+		_m.z = { "x": loc.x + Math.cos(angle) * r.distance, "y": loc.y + Math.sin(angle) * r.distance, "z": r.z + 25 };
+		return true;
 	}
 
 	// How far apart two angles are (0 to PI). Angles jump from +PI to -PI when you face west,
@@ -83,6 +140,12 @@ module.exports = function ff(mod) {
 					}
 				}
 				return mod.command.message(`Module debugging ${(mod.settings.debug = !mod.settings.debug) === true ? "enabled.".clr("15FF02") : "disabled.".clr("FF0202")}`);
+			case "walls":
+				mod.settings.walls = !mod.settings.walls;
+				if (mod.settings.walls && !topology()) {
+					return mod.command.message("Wall check enabled, but it needs the server's map files: put the server folder in server-path.txt (or the serverPath setting).".clr("FFD700"));
+				}
+				return mod.command.message(`Wall check ${mod.settings.walls ? "enabled".clr("15FF02") : "disabled".clr("FF0202")}.`);
 			case "unstuck":
 				if (!_m.p) {
 					return mod.command.message("Move a step first, then try again.".clr("FF0202"));
@@ -298,6 +361,14 @@ module.exports = function ff(mod) {
 				_m.w = Math.atan2(_m.x[1].y - _m.z.y, _m.x[1].x - _m.z.x);
 			}
 
+			// Don't go through walls or into buildings.
+			if (!checkWalls(loc)) {
+				_m.z = _m.w = 0;
+				_m.x = [];
+				mod.command.message("Something is in the way.".clr("FF0202"));
+				return false;
+			}
+
 			if (mod.settings.debug) {
 				if (!_m.x.length) {
 					mod.command.message(`\n\t${ `${_m.x.length}`.clr("FF1493")}`);
@@ -348,8 +419,9 @@ module.exports = function ff(mod) {
 		_m.t = Date.now();
 	});
 
-	mod.hook("S_LOAD_TOPO", 3, { "order": 100 }, ({ loc }) => {
+	mod.hook("S_LOAD_TOPO", 3, { "order": 100 }, ({ zone, loc }) => {
 		_m.s = loc;
+		_m.zone = zone;
 		// Mobs from the area you left get no despawn; without this you could blink to where one used to be.
 		_m.b = [];
 	});

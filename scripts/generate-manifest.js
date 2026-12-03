@@ -10,7 +10,8 @@ const FILE_ENTRIES = [
     "README.md",
     "index.js",
     "module.json",
-    "settings_migrator.js"
+    "settings_migrator.js",
+    "topology.js"
 ];
 const DEFS = {
     "C_PLAYER_LOCATION": 5,

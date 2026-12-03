@@ -1,9 +1,10 @@
 {
     "files": {
-        "README.md": "2e61ff0d5d77bcee5660431f77b7a234e189d7a630d690550e2fc8724db0ecdc",
-        "index.js": "a79bbbea5fa00fd4503c54a44e02555e3a8e8e1afaf03c4ef234320a11288fb3",
-        "module.json": "dffd67bde38c322d57c86aaa9672e1c41dc4272e8ad735cfded0889539a31708",
-        "settings_migrator.js": "e1b2582d887f704d0416251a1fc56a4d8b2d3dcd9d53abb0bd966d8b2376a245"
+        "README.md": "09c66f2e57f2cfc266251264e7cb596a53b4521ff0494810104f34eeb42216ee",
+        "index.js": "5c0e14f88941525d177fd0486268e134dc3329ffc23fa1db4d666149b65e4adf",
+        "module.json": "3a4e1d2ff558b203f52180729da1dbd0958a7a187945b76c7fee7a55e6f3ddf8",
+        "settings_migrator.js": "509a9936784ef701492fb99ef6a5054d754a5bef59cde86e51fc6768cc2c99d9",
+        "topology.js": "4e9163b0b0fd160962d09257f2d9a7d3b392bbf8b7e88337fc7a62dfc43b292b"
     },
     "defs": {
         "C_PLAYER_LOCATION": 5,
