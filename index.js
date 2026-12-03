@@ -13,18 +13,44 @@ module.exports = function ff(mod) {
 		"u2": 899999999
 	};
 
-	mod.hook("S_LOGIN", mod.majorPatchVersion >= 114 ? 15 : 14, ({ templateId }) => {
+	// Toolbox timers stop when the mod is unloaded. Plain setTimeout kept going and could still
+	// send a blink after "jaunt off", a reload or a character switch.
+	const timers = new Set();
+	function later(fn, ms) {
+		const t = mod.setTimeout(() => {
+			timers.delete(t);
+			fn();
+		}, ms);
+		timers.add(t);
+		return t;
+	}
+
+	// How far apart two angles are (0 to PI). Angles jump from +PI to -PI when you face west,
+	// so a plain subtraction there said a mob straight ahead was not in front of you.
+	function angleGap(a, b) {
+		const d = Math.abs(a - b) % (2 * Math.PI);
+		return d > Math.PI ? 2 * Math.PI - d : d;
+	}
+
+	// Class number from the templateId: 0 Warrior, 1 Lancer, 6 Priest, 7 Mystic, 10 Brawler, ...
+	function setCharacter(templateId) {
 		_m.m = [1, 10].includes(_m.i = (templateId - 10101) % 100) ? 1 : [6, 7].includes(_m.i) ? 0 : -1;
 		_m.g = [{ "gameId": mod.game.me.gameId }];
+	}
+
+	mod.hook("S_LOGIN", mod.majorPatchVersion >= 114 ? 15 : 14, ({ templateId }) => {
+		setCharacter(templateId);
 
 		if (mod.settings.enable) {
 			load();
 		}
 	});
 
-	mod.game.on("leave_game", () => {
-		unload();
-	});
+	// mod.game is shared by all mods and outlives this one, so the destructor removes this again.
+	const onLeaveGame = () => {
+		unload(false);
+	};
+	mod.game.on("leave_game", onLeaveGame);
 
 	mod.command.add(["jaunt"], (p1, p2, p3) => {
 		switch (p1 ? p1 = p1.toLowerCase() : p1) {
@@ -32,7 +58,7 @@ module.exports = function ff(mod) {
 				if ((mod.settings.enable = !mod.settings.enable) === true) {
 					load();
 				} else {
-					unload();
+					unload(true);
 				}
 				return mod.command.message(`Module ${mod.settings.enable ? "enabled".clr("15FF02") : "disabled".clr("FF0202")}.`);
 			case "on":
@@ -45,22 +71,28 @@ module.exports = function ff(mod) {
 				if (!mod.settings.enable) {
 					return mod.command.message("Module is already disabled.".clr("FF0202"));
 				}
-				unload();
+				unload(true);
 				return mod.command.message(`Module ${(mod.settings.enable = !mod.settings.enable) === false ? "disabled.".clr("FF0202") : ""}`);
 			case "debug":
 				if (p2) {
 					switch (p2) {
 						case "i":
-							return mod.command.message(`Debug: _m.i = ${_m.i = p3}`);
+							return mod.command.message(`Debug: _m.i = ${_m.i = Number(p3)}`);
 						case "m":
-							return mod.command.message(`Debug: _m.m = ${_m.m = p3}`);
+							return mod.command.message(`Debug: _m.m = ${_m.m = Number(p3)}`);
 					}
 				}
 				return mod.command.message(`Module debugging ${(mod.settings.debug = !mod.settings.debug) === true ? "enabled.".clr("15FF02") : "disabled.".clr("FF0202")}`);
 			case "unstuck":
+				if (!_m.p) {
+					return mod.command.message("Move a step first, then try again.".clr("FF0202"));
+				}
+				if (!_m.s) {
+					return mod.command.message("Unstuck works after your next loading screen (it takes you back to where you loaded in).".clr("FF0202"));
+				}
 				mod.send("C_PLAYER_LOCATION", 5, { ..._m.p, "loc": _m.s, "w": 0, "dest": _m.s, "type": 7, "time": _m.p.time - _m.t + Date.now() - 50 });
 				mod.send("S_INSTANT_MOVE", 3, { "gameId": mod.game.me.gameId, "loc": _m.s, "w": 0 });
-				setTimeout(() => {
+				later(() => {
 					if ((_m.s.z - _m.p.loc.z) > 100) {
 						const v1 = { ..._m.s, "z": _m.s.z + 100 };
 
@@ -146,6 +178,7 @@ module.exports = function ff(mod) {
 		hook("S_SPAWN_NPC", 11, { "order": 300, "filter": { "fake": null } }, ({ gameId, loc, w, templateId, visible, villager, bySpawnEvent, bgTeam }) => {
 			if (!visible || villager || bySpawnEvent || bgTeam || [1044, 1045, 1151, 1270, 1709, 1710, 1711, 1712, 5003, 5004, 9996, 9997, 9998, 2041, 2042, 2043, 2100, 4101].includes(templateId)) return;
 
+			_m.b = _m.b.filter(e => e.gameId !== gameId);
 			_m.b.push({ gameId, loc, w });
 			if (mod.settings.debug) {
 				mod.log(
@@ -166,7 +199,7 @@ module.exports = function ff(mod) {
 				update(gameId, w, dest);
 
 				if (mod.settings.debug) {
-					if ((_m.a1 = _m.a1 || dest) !== dest && (_m.d = Math.floor(((dest.x - _m.p.loc.x) ** 2 + (dest.y - _m.p.loc.y) ** 2) ** 0.5 / 25)) < 35) {
+					if (_m.p && (_m.a1 = _m.a1 || dest) !== dest && (_m.d = Math.floor(((dest.x - _m.p.loc.x) ** 2 + (dest.y - _m.p.loc.y) ** 2) ** 0.5 / 25)) < 35) {
 						mod.send("S_DESPAWN_DROPITEM", 4, { "gameId": _m.u2 });
 						mod.send("S_SPAWN_DROPITEM", 9, { "gameId": --_m.u2, "loc": { ...dest, "z": dest.z - 500 }, "item": 98260, "amount": 1, "expiry": 0, "explode": false, "masterwork": false, "enchant": 0, "source": 0, "debug": false, "owners": [{ "id": 0 }] });
 					}
@@ -179,7 +212,7 @@ module.exports = function ff(mod) {
 				update(gameId, w, loc);
 
 				if (mod.settings.debug) {
-					if ((_m.a2 = _m.a2 || loc) !== loc && (_m.d = Math.floor(((loc.x - _m.p.loc.x) ** 2 + (loc.y - _m.p.loc.y) ** 2) ** 0.5 / 25)) < 35) {
+					if (_m.p && (_m.a2 = _m.a2 || loc) !== loc && (_m.d = Math.floor(((loc.x - _m.p.loc.x) ** 2 + (loc.y - _m.p.loc.y) ** 2) ** 0.5 / 25)) < 35) {
 						mod.send("S_DESPAWN_DROPITEM", 4, { "gameId": _m.u2 });
 						mod.send("S_SPAWN_DROPITEM", 9, { "gameId": --_m.u2, "loc": { ...loc, "z": loc.z - 500 }, "item": 98260, "amount": 1, "expiry": 0, "explode": false, "masterwork": false, "enchant": 0, "source": 0, "debug": false, "owners": [{ "id": 0 }] });
 					}
@@ -192,7 +225,7 @@ module.exports = function ff(mod) {
 				update(gameId, w, loc);
 
 				if (mod.settings.debug) {
-					if ((_m.a3 = _m.a3 || loc) !== loc && (_m.d = Math.floor(((loc.x - _m.p.loc.x) ** 2 + (loc.y - _m.p.loc.y) ** 2) ** 0.5 / 25)) < 35) {
+					if (_m.p && (_m.a3 = _m.a3 || loc) !== loc && (_m.d = Math.floor(((loc.x - _m.p.loc.x) ** 2 + (loc.y - _m.p.loc.y) ** 2) ** 0.5 / 25)) < 35) {
 						mod.send("S_DESPAWN_DROPITEM", 4, { "gameId": _m.u2 });
 						mod.send("S_SPAWN_DROPITEM", 9, { "gameId": --_m.u2, "loc": { ...loc, "z": loc.z - 500 }, "item": 98260, "amount": 1, "expiry": 0, "explode": false, "masterwork": false, "enchant": 0, "source": 0, "debug": false, "owners": [{ "id": 0 }] });
 					}
@@ -201,11 +234,8 @@ module.exports = function ff(mod) {
 		});
 
 		hook("S_DESPAWN_NPC", 3, { "order": 300, "filter": { "fake": null } }, ({ gameId }) => {
-			for (const i in _m.b) {
-				if (_m.b[i].gameId === gameId) {
-					_m.b.splice(i, 1);
-				}
-			}
+			// (splice inside the loop skipped the entry after each one it removed)
+			_m.b = _m.b.filter(e => e.gameId !== gameId);
 		});
 
 		hook("C_START_INSTANCE_SKILL", mod.majorPatchVersion >= 114 ? 8 : 7, { "order": -100 }, ({ skill, loc, w, targets }) => {
@@ -246,6 +276,12 @@ module.exports = function ff(mod) {
 				return false;
 			}
 
+			// The blink is built from your last movement packet, which the game only sends once you move.
+			if (!_m.p) {
+				mod.command.message("Move a step first, then use jaunt.".clr("FF0202"));
+				return false;
+			}
+
 			if (_m.m) {
 				for (const i of _m.b) {
 					if (i.loc && (_m.d = Math.floor(((i.loc.x - loc.x) ** 2 + (i.loc.y - loc.y) ** 2) ** 0.5 / 25)) < mod.settings.range) {
@@ -254,7 +290,7 @@ module.exports = function ff(mod) {
 				}
 			}
 
-			if (!_m.x.length || (Math.abs(Math.atan2(_m.x[1].y - loc.y, _m.x[1].x - loc.x) - w) > mod.settings.angle) || ((_m.m === 1) && (_m.x[0] <= 15) && ((Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2]) >= 3.14159 ? 6.28319 - Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2]) : Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2])) <= 0.174533))) {
+			if (!_m.x.length || (angleGap(Math.atan2(_m.x[1].y - loc.y, _m.x[1].x - loc.x), w) > mod.settings.angle) || ((_m.m === 1) && (_m.x[0] <= 15) && ((Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2]) >= 3.14159 ? 6.28319 - Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2]) : Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2])) <= 0.174533))) {
 				_m.z = { "x": loc.x + mod.settings.direction * (mod.settings.distance * Math.cos(w) * 2), "y": loc.y + mod.settings.direction * (mod.settings.distance * Math.sin(w) * 2), "z": loc.z + 25 };
 				_m.w = w;
 			} else {
@@ -267,7 +303,7 @@ module.exports = function ff(mod) {
 					mod.command.message(`\n\t${ `${_m.x.length}`.clr("FF1493")}`);
 				} else {
 					const f1 = (p1) => `${Math.round(p1 * 180 / 3.14159)}°`,
-						v1 = Math.abs(Math.atan2(_m.x[1].y - loc.y, _m.x[1].x - loc.x) - w),	// player angle to mob
+						v1 = angleGap(Math.atan2(_m.x[1].y - loc.y, _m.x[1].x - loc.x), w),	// player angle to mob
 						v2 = Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2]),	// mob angle to player
 						v3 = v2 >= 3.14159 ? 6.28319 - v2 : v2;	// mob angle adjustment
 
@@ -276,15 +312,15 @@ module.exports = function ff(mod) {
 				}
 
 				mod.send("S_SPAWN_DROPITEM", 9, { "gameId": --_m.u1, "loc": { "x": _m.z.x, "y": _m.z.y, "z": _m.z.z - 500 }, "item": 98260, "amount": 1, "expiry": 0, "explode": false, "masterwork": false, "enchant": 0, "source": 0, "debug": false, "owners": [{ "id": 0 }] });
-				setTimeout(
+				later(
 					(function(p1) {
 						return () => mod.send("S_DESPAWN_DROPITEM", 4, { "gameId": p1 });
 					}(_m.u1)), mod.settings.cooldown);
 			} else {
-				setTimeout(() => {
+				later(() => {
 					mod.send("C_PLAYER_LOCATION", 5, { ..._m.p, "loc": _m.z, "w": _m.w, "dest": _m.z, "type": 7, "time": _m.p.time - _m.t + Date.now() - 50 });
 					mod.send("S_INSTANT_MOVE", 3, { "gameId": mod.game.me.gameId, "loc": _m.z, "w": _m.w });
-					setTimeout(() => {
+					later(() => {
 						if ((_m.z.z - _m.p.loc.z) > 100) {
 							mod.send("C_PLAYER_LOCATION", 5, { ..._m.p, "loc": Object.assign(_m.z, { "z": _m.z.z + 100 }), "w": _m.w, "dest": _m.z, "type": 7, "time": _m.p.time - _m.t + Date.now() - 50 });
 							mod.send("S_INSTANT_MOVE", 3, { "gameId": mod.game.me.gameId, "loc": _m.z, "w": _m.w });
@@ -296,7 +332,7 @@ module.exports = function ff(mod) {
 
 			mod.send("S_ABNORMALITY_BEGIN", mod.majorPatchVersion >= 107 ? 5 : 4, { "target": mod.game.me.gameId, "source": mod.game.me.gameId, "id": 2112, "duration": 0, "unk": 0, "stacks": 1, "unk2": 0, "unk3": 0 });
 			mod.send("S_ABNORMALITY_BEGIN", mod.majorPatchVersion >= 107 ? 5 : 4, { "target": mod.game.me.gameId, "source": mod.game.me.gameId, "id": 2060, "duration": 0, "unk": 0, "stacks": 1, "unk2": 0, "unk3": 0 });
-			setTimeout(() => {
+			later(() => {
 				mod.send("S_ABNORMALITY_END", 1, { "target": mod.game.me.gameId, "id": 2112 });
 				mod.send("S_ABNORMALITY_END", 1, { "target": mod.game.me.gameId, "id": 2060 });
 
@@ -314,64 +350,86 @@ module.exports = function ff(mod) {
 
 	mod.hook("S_LOAD_TOPO", 3, { "order": 100 }, ({ loc }) => {
 		_m.s = loc;
+		// Mobs from the area you left get no despawn; without this you could blink to where one used to be.
+		_m.b = [];
 	});
+
+	let itankTimer = null;
+	function stopItank() {
+		if (itankTimer) {
+			mod.clearTimeout(itankTimer);
+			itankTimer = null;
+			mod.command.remove(["itank"]);
+		}
+	}
 
 	mod.hook("S_PARTY_MEMBER_LIST", mod.majorPatchVersion >= 106 ? 9 : 8, ({ members }) => {
 		_m.g = members;
 
-		if (_m.i === 0 && !_m.g.some(e => [1, 10].includes((e.class - 10101) % 100))) {
-			if (_m.g.some(e => [0].includes((e.class - 10101) % 100))) {
-				mod.command.add(["itank"], () => {
-					_m.m = 1;
-				});
-				setTimeout(() => {
-					mod.command.remove(["itank"]);
-				}, 30000);
-			}
+		// A Warrior in a party with no Lancer or Brawler gets "itank" for 30 s: blink in front of mobs like a tank.
+		// "class" here is already the class number (0 Warrior, 1 Lancer, 10 Brawler), not a templateId,
+		// so the old "(class - 10101) % 100" never matched and "itank" never showed up.
+		if (_m.i === 0 && !itankTimer && !members.some(e => [1, 10].includes(e.class)) && members.some(e => e.class === 0)) {
+			mod.command.add(["itank"], () => {
+				_m.m = 1;
+				mod.command.message("Tank mode: you now blink in front of mobs.");
+			});
+			itankTimer = mod.setTimeout(() => {
+				itankTimer = null;
+				mod.command.remove(["itank"]);
+			}, 30000);
 		}
 
 		if (mod.settings.debug) {
-			mod.log(typeof members);
+			mod.log(`S_PARTY_MEMBER_LIST: classes ${members.map(e => e.class).join(", ")}`);
 		}
-		for (const [k, v] of Object.entries(members)) {
-			if (mod.settings.debug) {
-				mod.log(`${k }:${ v}`);
-			}
-			if (!_m.g.some(e => e.gameId === v)) {
-				_m.g.push({ [v]: v.class });
-			}
-		}
-
-		const h = mod.hook("S_LEAVE_PARTY", 1, () => {
-			_m.g = [{ "gameId": mod.game.me.gameId }];
-			_m.m = _m.i === 0 ? -1 : _m.m;
-
-			mod.unhook(h);
-		});
 	});
 
-	function unload() {
+	// One hook for leaving the party (each party list update used to add another one).
+	mod.hook("S_LEAVE_PARTY", 1, () => {
+		_m.g = [{ "gameId": mod.game.me.gameId }];
+		_m.m = _m.i === 0 ? -1 : _m.m;
+	});
+
+	// endEffects: also clear the blink effect on your character (not needed when leaving the game).
+	function unload(endEffects) {
 		if (_m.h.length) {
 			for (const i of _m.h) {
 				mod.unhook(i);
 			}
 			_m.h.length = 0;
 		}
+
+		// Stop a blink or cooldown that is still running, so it can't fire later or stay stuck.
+		const cooling = !!_m.z;
+		for (const t of timers) {
+			mod.clearTimeout(t);
+		}
+		timers.clear();
+		if (cooling && endEffects && mod.game.isIngame) {
+			mod.send("S_ABNORMALITY_END", 1, { "target": mod.game.me.gameId, "id": 2112 });
+			mod.send("S_ABNORMALITY_END", 1, { "target": mod.game.me.gameId, "id": 2060 });
+		}
+		_m.z = _m.w = 0;
+		_m.x = [];
+		// Mobs are only tracked while the module is on, so the list would be out of date.
+		_m.b = [];
 	}
 
 	this.destructor = () => {
-		unload();
+		mod.game.removeListener("leave_game", onLeaveGame);
+		unload(true);
+		stopItank();
 		mod.command.remove(["jaunt"]);
 	};
 
-	if (mod.settings.enable) {
-		try {
-			if (mod.game && mod.game.me && mod.game.me.templateId) {
-				const templateId = mod.game.me.templateId;
-				_m.m = [1, 10].includes(_m.i = (templateId - 10101) % 100) ? 1 : [6, 7].includes(_m.i) ? 0 : -1;
-				_m.g = [{ "gameId": mod.game.me.gameId }];
-				load();
-			}
-		} catch (_) {}
+	// Loaded or reloaded while already in game: S_LOGIN won't come until the next login.
+	// The class is needed even when the module is off, so "jaunt on" works later.
+	if (mod.game && mod.game.me && mod.game.me.templateId) {
+		setCharacter(mod.game.me.templateId);
+
+		if (mod.settings.enable) {
+			load();
+		}
 	}
 };

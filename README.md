@@ -17,5 +17,6 @@ Toolbox(/8) | Command description
 **jaunt distance [n]** | Set teleport distance.
 **jaunt direction [n]** | Set teleport direction.
 **jaunt cooldown [n]** | Set jaunt skill cooldown.
+**itank** | Warrior only: for 30 s after you join a party with no Lancer or Brawler, makes you blink in front of mobs like a tank (until you leave the party).
 
 This version was forked from the original module. Credits go to [hsdn/jaunt](https://github.com/hsdn/jaunt).

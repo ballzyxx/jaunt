@@ -1,7 +1,7 @@
 {
     "disableAutoUpdate": false,
     "name": "jaunt",
-    "version": "2.8",
+    "version": "2.9",
     "author": "ballzyxx",
     "description": "Greeting blink (jaunt).",
     "servers": [
