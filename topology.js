@@ -30,10 +30,13 @@ const MIN_ROOM = 60; // a gap lower than this counts as blocked
 const BACK_OFF = 16; // stop this far before whatever is in the way
 
 // The highest floor you can stand on from height z: not more than MAX_CLIMB above it, with room for the character.
+// A drop of more than MAX_CLIMB needs open space from that floor up past you: a ledge has it, but a floor under
+// something solid (Velika's underground under its buildings, the space under a ramp) does not, so that is a wall.
 function standOn(floors, z) {
 	let best = null;
 	for (const [floorZ, room] of floors) {
-		if (floorZ <= z + MAX_CLIMB && room >= MIN_ROOM && (best === null || floorZ > best)) {
+		const canDrop = floorZ >= z - MAX_CLIMB || floorZ + room >= z + MIN_ROOM;
+		if (floorZ <= z + MAX_CLIMB && room >= MIN_ROOM && canDrop && (best === null || floorZ > best)) {
 			best = floorZ;
 		}
 	}
