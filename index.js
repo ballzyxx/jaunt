@@ -62,24 +62,26 @@ module.exports = function ff(mod) {
 	}
 
 	// Shortens the jaunt from loc to _m.z so you stop before walls and buildings, and puts you on the floor there.
-	// Returns false when there's no room to jaunt at all.
+	// Returns false when there's no room to jaunt at all, else { floor: the landing height is the real floor,
+	// shortened: something was in the way }.
 	function checkWalls(loc) {
-		if (!mod.settings.walls) return true;
+		const unchecked = { "floor": false, "shortened": false };
+		if (!mod.settings.walls) return unchecked;
 		const t = topology();
-		if (!t) return true;
+		if (!t) return unchecked;
 
 		const dx = _m.z.x - loc.x;
 		const dy = _m.z.y - loc.y;
 		const angle = Math.atan2(dy, dx);
 		const r = t.clearPath(mod.game.me.zone || _m.zone, loc, angle, Math.hypot(dx, dy));
-		if (!r) return true; // no map here: jaunt as before
+		if (!r) return unchecked; // no map here: jaunt as before
 
 		if (mod.settings.debug) {
 			mod.command.message(`Wall check: ${Math.round(r.distance)} of ${Math.round(Math.hypot(dx, dy))}${r.blocked ? " (blocked)" : ""}, floor ${r.z}`);
 		}
 		if (r.distance < MIN_JAUNT) return false;
 		_m.z = { "x": loc.x + Math.cos(angle) * r.distance, "y": loc.y + Math.sin(angle) * r.distance, "z": r.z + 25 };
-		return true;
+		return { "floor": true, "shortened": r.blocked };
 	}
 
 	// How far apart two angles are (0 to PI). Angles jump from +PI to -PI when you face west,
@@ -238,10 +240,14 @@ module.exports = function ff(mod) {
 			}
 		}
 
-		hook("S_SPAWN_NPC", 11, { "order": 300, "filter": { "fake": null } }, ({ gameId, loc, w, templateId, visible, villager, bySpawnEvent, bgTeam }) => {
-			if (!visible || villager || bySpawnEvent || bgTeam || [1044, 1045, 1151, 1270, 1709, 1710, 1711, 1712, 5003, 5004, 9996, 9997, 9998, 2041, 2042, 2043, 2100, 4101].includes(templateId)) return;
-
+		hook("S_SPAWN_NPC", 11, { "order": 300, "filter": { "fake": null } }, ({ gameId, loc, w, templateId, visible, villager, bySpawnEvent, bgTeam, relation, owner }) => {
 			_m.b = _m.b.filter(e => e.gameId !== gameId);
+
+			if (!visible || villager || bySpawnEvent || bgTeam || [1044, 1045, 1151, 1270, 1709, 1710, 1711, 1712, 5003, 5004, 9996, 9997, 9998, 2041, 2042, 2043, 2100, 4101].includes(templateId)) return;
+			// Not mobs: relation 10 is objects (crates, flags, barriers, crafting stations, invisible markers,
+			// training dummies, Velika's unnamed objects), and summons of yours or your party's (thralls, turrets).
+			if (relation === 10 || (owner && _m.g.some(e => e.gameId === owner))) return;
+
 			_m.b.push({ gameId, loc, w });
 			if (mod.settings.debug) {
 				mod.log(
@@ -307,35 +313,10 @@ module.exports = function ff(mod) {
 			Object.assign(skill, { "type": 0, "npc": false, "huntingZoneId": 0, "reserved": 0 });
 			mod.send("S_CANNOT_START_SKILL", 4, { skill });
 
+			// Still cooling down from the last jaunt. (A "blink back" was built here but never run, so the first
+			// extra press did nothing at all and only the one after it showed this message.)
 			if (_m.z) {
-				if (!_m.x[2]) {
-					_m.x.push("!");
-
-					(function(p1, p2) {
-						return () => {
-							if (mod.settings.debug) {
-								mod.send("S_DESPAWN_DROPITEM", 4, { "gameId": _m.u1 });
-								mod.send("S_SPAWN_DROPITEM", 9, { "gameId": --_m.u1, "loc": Object.assign(p1[0], { "z": p1[0].z - 500 }), "item": 98260, "amount": 1, "expiry": 0, "explode": false, "masterwork": false, "enchant": 0, "source": 0, "debug": false, "owners": [{ "id": 0 }] });
-								setTimeout(
-									(function(p11) {
-										return () => mod.send("S_DESPAWN_DROPITEM", 4, { "gameId": p11 });
-									}(_m.u1)), mod.settings.cooldown - (Date.now() - p1[1]) + 50);
-							} else {
-								mod.send("C_PLAYER_LOCATION", 5, { ..._m.p, "loc": p1[0], "w": p2, "dest": p1[0], "type": 7, "time": _m.p.time - _m.t + Date.now() - 50 });
-								mod.send("S_INSTANT_MOVE", 3, { "gameId": mod.game.me.gameId, "loc": p1[0], "w": p2 });
-								setTimeout(() => {
-									if ((p1[0] && p1[0].z - _m.p.loc.z) > 100) {
-										mod.send("C_PLAYER_LOCATION", 5, { ..._m.p, "loc": Object.assign(p1[0], { "z": p1[0].z + 100 }), "w": p2, "dest": p1[0], "type": 7, "time": _m.p.time - _m.t + Date.now() - 50 });
-										mod.send("S_INSTANT_MOVE", 3, { "gameId": mod.game.me.gameId, "loc": p1[0], "w": p2 });
-									}
-								}, 100);
-							}
-							mod.send("S_ABNORMALITY_END", 1, { "target": mod.game.me.gameId, "id": 2060 });
-						};
-					}(_m.x, _m.w));
-				} else {
-					mod.command.message("Wait a moment before using this skill again.".clr("FF0202"));
-				}
+				mod.command.message("Wait a moment before using this skill again.".clr("FF0202"));
 				return false;
 			}
 
@@ -345,28 +326,38 @@ module.exports = function ff(mod) {
 				return false;
 			}
 
+			// The nearest mob in front of you (within the angle). Before, the nearest mob anywhere was taken and
+			// then checked for the angle, so a mob beside you stopped the jaunt to the one you were facing.
 			if (_m.m) {
 				for (const i of _m.b) {
-					if (i.loc && (_m.d = Math.floor(((i.loc.x - loc.x) ** 2 + (i.loc.y - loc.y) ** 2) ** 0.5 / 25)) < mod.settings.range) {
+					if (i.loc && (_m.d = Math.floor(((i.loc.x - loc.x) ** 2 + (i.loc.y - loc.y) ** 2) ** 0.5 / 25)) < mod.settings.range &&
+						angleGap(Math.atan2(i.loc.y - loc.y, i.loc.x - loc.x), w) <= mod.settings.angle) {
 						_m.x = _m.x.length ? _m.x[0] < _m.d ? _m.x : [_m.d, i.loc, i.w] : [_m.d, i.loc, i.w];
 					}
 				}
 			}
 
+			let toMob = false;
 			if (!_m.x.length || (angleGap(Math.atan2(_m.x[1].y - loc.y, _m.x[1].x - loc.x), w) > mod.settings.angle) || ((_m.m === 1) && (_m.x[0] <= 15) && ((Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2]) >= 3.14159 ? 6.28319 - Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2]) : Math.abs(Math.atan2(loc.y - _m.x[1].y, loc.x - _m.x[1].x) - _m.x[2])) <= 0.174533))) {
 				_m.z = { "x": loc.x + mod.settings.direction * (mod.settings.distance * Math.cos(w) * 2), "y": loc.y + mod.settings.direction * (mod.settings.distance * Math.sin(w) * 2), "z": loc.z + 25 };
 				_m.w = w;
 			} else {
+				toMob = true;
 				_m.z = { "x": _m.x[1].x + _m.m * (mod.settings.distance * Math.cos(_m.x[2])), "y": _m.x[1].y + _m.m * (mod.settings.distance * Math.sin(_m.x[2])), "z": _m.x[1].z + 25 };
 				_m.w = Math.atan2(_m.x[1].y - _m.z.y, _m.x[1].x - _m.z.x);
 			}
 
 			// Don't go through walls or into buildings.
-			if (!checkWalls(loc)) {
+			const walls = checkWalls(loc);
+			if (!walls) {
 				_m.z = _m.w = 0;
 				_m.x = [];
 				mod.command.message("Something is in the way.".clr("FF0202"));
 				return false;
+			}
+			// Stopped short of a mob jaunt: still face the mob (you could be stopped before it).
+			if (walls.shortened && toMob) {
+				_m.w = Math.atan2(_m.x[1].y - _m.z.y, _m.x[1].x - _m.z.x);
 			}
 
 			if (mod.settings.debug) {
@@ -391,8 +382,12 @@ module.exports = function ff(mod) {
 				later(() => {
 					mod.send("C_PLAYER_LOCATION", 5, { ..._m.p, "loc": _m.z, "w": _m.w, "dest": _m.z, "type": 7, "time": _m.p.time - _m.t + Date.now() - 50 });
 					mod.send("S_INSTANT_MOVE", 3, { "gameId": mod.game.me.gameId, "loc": _m.z, "w": _m.w });
+					// Landing much higher than where you are: lift you a bit more so you don't end up under the ground.
+					// Not when the wall check already put you on the floor (you just dropped 4-5 m onto it), and
+					// measured from where you are now, not your last movement (from before a loading screen or
+					// from your previous character if you haven't moved since).
 					later(() => {
-						if ((_m.z.z - _m.p.loc.z) > 100) {
+						if (!walls.floor && (_m.z.z - loc.z) > 100) {
 							mod.send("C_PLAYER_LOCATION", 5, { ..._m.p, "loc": Object.assign(_m.z, { "z": _m.z.z + 100 }), "w": _m.w, "dest": _m.z, "type": 7, "time": _m.p.time - _m.t + Date.now() - 50 });
 							mod.send("S_INSTANT_MOVE", 3, { "gameId": mod.game.me.gameId, "loc": _m.z, "w": _m.w });
 						}
