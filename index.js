@@ -3,9 +3,14 @@
 const fs = require("fs");
 const path = require("path");
 const Topology = require("./topology");
+const { DefaultSettings } = require("./settings_migrator");
 
 // Jaunts shorter than this (about 2 m) because something is in the way are not done at all.
 const MIN_JAUNT = 50;
+// Cooldown limits in ms. Toolbox timers can't wait longer than about 24 days: a bigger value made every
+// jaunt fail halfway (the greeting went to the server and the cooldown never ended).
+const COOLDOWN_MIN = 500;
+const COOLDOWN_MAX = 60000;
 
 String.prototype.clr = function(p1) {
 	return `<font color='#${p1}'>${this}</font>`;
@@ -19,6 +24,11 @@ module.exports = function ff(mod) {
 		"u1": 999999999,
 		"u2": 899999999
 	};
+
+	// A saved cooldown outside the limits goes back to the default.
+	if (!Number.isInteger(mod.settings.cooldown) || mod.settings.cooldown < COOLDOWN_MIN || mod.settings.cooldown > COOLDOWN_MAX) {
+		mod.settings.cooldown = DefaultSettings.cooldown;
+	}
 
 	// Toolbox timers stop when the mod is unloaded. Plain setTimeout kept going and could still
 	// send a blink after "jaunt off", a reload or a character switch.
@@ -36,6 +46,8 @@ module.exports = function ff(mod) {
 	// setting, or else from a server-path.txt file next to this one (Toolbox never overwrites that file).
 	let topo = null;
 	let topoPath = null;
+	// Said once per login when the wall check is on but this PC has no server files (other people).
+	let noMapWarned = false;
 	function serverPath() {
 		if (mod.settings.serverPath) return mod.settings.serverPath;
 		try {
@@ -68,7 +80,13 @@ module.exports = function ff(mod) {
 		const unchecked = { "floor": false, "shortened": false };
 		if (!mod.settings.walls) return unchecked;
 		const t = topology();
-		if (!t) return unchecked;
+		if (!t) {
+			if (!noMapWarned && !serverPath()) {
+				noMapWarned = true;
+				mod.command.message("Wall check is on, but this PC has no server map files, so jaunt can't stop you before walls. (jaunt walls turns the check off.)".clr("FFD700"));
+			}
+			return unchecked;
+		}
 
 		const dx = _m.z.x - loc.x;
 		const dy = _m.z.y - loc.y;
@@ -108,6 +126,9 @@ module.exports = function ff(mod) {
 	// mod.game is shared by all mods and outlives this one, so the destructor removes this again.
 	const onLeaveGame = () => {
 		unload(false);
+		// Toolbox stops all timers on leaving the game, so the 30 s "itank" timer would never remove it.
+		stopItank();
+		noMapWarned = false;
 	};
 	mod.game.on("leave_game", onLeaveGame);
 
@@ -145,6 +166,7 @@ module.exports = function ff(mod) {
 			case "walls":
 				mod.settings.walls = !mod.settings.walls;
 				if (mod.settings.walls && !topology()) {
+					noMapWarned = true;
 					return mod.command.message("Wall check enabled, but it needs the server's map files: put the server folder in server-path.txt (or the serverPath setting).".clr("FFD700"));
 				}
 				return mod.command.message(`Wall check ${mod.settings.walls ? "enabled".clr("15FF02") : "disabled".clr("FF0202")}.`);
@@ -173,47 +195,54 @@ module.exports = function ff(mod) {
 					return mod.command.message(`${p2} is an invalid parameter.`.clr("FF0202"));
 				}
 
+				// Out of bounds (or not a number, like "Infinity") keeps the value you had. It used to switch to
+				// other values, e.g. jaunting backwards.
 				switch (p1) {
-					case "range":
-						mod.settings.range = parseInt(p2);
-						if (mod.settings.range < 0) {
-							mod.command.message(`Range out of bounds, defaulted to ${mod.settings.range = 35}m.`.clr("FF0202"));
+					case "range": {
+						const n = parseInt(p2);
+						if (!(n >= 0)) {
+							mod.command.message(`Range out of bounds (0 or more), still ${mod.settings.range}m.`.clr("FF0202"));
 						} else {
-							mod.command.message(`Range set to ${mod.settings.range}m.`);
+							mod.command.message(`Range set to ${mod.settings.range = n}m.`);
 						}
 						break;
-					case "angle":
-						mod.settings.angle = parseFloat(p2);
-						if (mod.settings.angle < 0.0872665 || mod.settings.angle > 6.28318) {
-							mod.command.message(`Angle out of bounds, defaulted to 15°(${mod.settings.angle = 0.261799}).`.clr("FF0202"));
+					}
+					case "angle": {
+						const n = parseFloat(p2);
+						if (!(n >= 0.0872665 && n <= 6.28318)) {
+							mod.command.message(`Angle out of bounds (0.0872665 to 6.28318), still ${mod.settings.angle}.`.clr("FF0202"));
 						} else {
-							mod.command.message(`Angle set to ${mod.settings.angle}.`);
+							mod.command.message(`Angle set to ${mod.settings.angle = n}.`);
 						}
 						break;
-					case "distance":
-						mod.settings.distance = parseInt(p2);
-						if (mod.settings.distance < 100 || mod.settings.distance > 350) {
-							mod.command.message(`Distance out of bounds, defaulted to ${mod.settings.distance = 200}.`.clr("FF0202"));
+					}
+					case "distance": {
+						const n = parseInt(p2);
+						if (!(n >= 100 && n <= 350)) {
+							mod.command.message(`Distance out of bounds (100 to 350), still ${mod.settings.distance}.`.clr("FF0202"));
 						} else {
-							mod.command.message(`Distance set to ${mod.settings.distance}.`);
+							mod.command.message(`Distance set to ${mod.settings.distance = n}.`);
 						}
 						break;
-					case "direction":
-						mod.settings.direction = parseInt(p2);
-						if (![-1, 1].includes(mod.settings.direction)) {
-							mod.command.message(`Direction out of bounds, defaulted to backwards(${mod.settings.direction = -1}).`.clr("FF0202"));
+					}
+					case "direction": {
+						const n = parseInt(p2);
+						if (![-1, 1].includes(n)) {
+							mod.command.message(`Direction out of bounds (1 forwards, -1 backwards), still ${mod.settings.direction}.`.clr("FF0202"));
 						} else {
-							mod.command.message(`Direction set to ${mod.settings.direction}.`);
+							mod.command.message(`Direction set to ${mod.settings.direction = n}.`);
 						}
 						break;
-					case "cooldown":
-						mod.settings.cooldown = parseInt(p2);
-						if (mod.settings.cooldown < 500) {
-							mod.command.message(`Cooldown out of bounds, defaulted to ${mod.settings.cooldown = 3500}ms.`.clr("FF0202"));
+					}
+					case "cooldown": {
+						const n = parseInt(p2);
+						if (!(n >= COOLDOWN_MIN && n <= COOLDOWN_MAX)) {
+							mod.command.message(`Cooldown out of bounds (${COOLDOWN_MIN} to ${COOLDOWN_MAX} ms), still ${mod.settings.cooldown}ms.`.clr("FF0202"));
 						} else {
-							mod.command.message(`Cooldown set to ${mod.settings.cooldown}.`);
+							mod.command.message(`Cooldown set to ${mod.settings.cooldown = n}.`);
 						}
 						break;
+					}
 					default:
 						return mod.command.message(`${p1} is an invalid parameter.`.clr("FF0202"));
 				}

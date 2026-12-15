@@ -1,9 +1,9 @@
 {
     "files": {
-        "README.md": "09c66f2e57f2cfc266251264e7cb596a53b4521ff0494810104f34eeb42216ee",
-        "index.js": "52489fd34d14c3cfb1765aae1611935f76bc5aeef4b5928ff00c24e351442146",
-        "module.json": "b5a53e8af4bbad4a07b164b359d0017ae60cfe96966d6a541ac98b6a4c06432a",
-        "settings_migrator.js": "509a9936784ef701492fb99ef6a5054d754a5bef59cde86e51fc6768cc2c99d9",
+        "README.md": "a3701b8ea7d3a53692e9ce5d43d5e827ba8fee8d488502ccc22f646539c3d66f",
+        "index.js": "f6d0becc59726ea126df9e83bdc0582c25b25929b006eae3ce7febb407b10cbc",
+        "module.json": "b40cb4e4b50171a9edabda15718af8185fe9af2ef44f3d2f9e4f2c70e6fe7010",
+        "settings_migrator.js": "4d0ad95d185b022933183701ca81d9a9ee224c10b8315d91fd16fd04d72ef852",
         "topology.js": "8baf7b6b79c8ac56d4b278daf3542e6a530253d553fc7dd552e875be5a5a09e0"
     },
     "defs": {
